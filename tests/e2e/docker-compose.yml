@@ -24,12 +24,7 @@ services:
       - "${MAILPIT_PORT:-8025}:8025"
 
   matomo:
-    # no official image for Matomo 6 yet, see docker/Dockerfile
-    build:
-      context: ./docker
-      args:
-        MATOMO_VERSION: ${MATOMO_VERSION:-6.0.0-rc2}
-    image: grouppermissions-e2e-matomo:${MATOMO_VERSION:-6.0.0-rc2}
+    image: matomo:${MATOMO_VERSION:-6.0.1}-apache
     depends_on:
       db:
         condition: service_healthy

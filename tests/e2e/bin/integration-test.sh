@@ -65,9 +65,9 @@ install() {
 install LoginLdap "$1" "$2"
 install LoginOIDC "$3" "$4"
 install RebelOIDC "$5" "$6"
-# neither OIDC plugin has a release for Matomo 6 yet: allow their Matomo 5 releases, the tests only need their login
-# flow (callback action and ID token in the session), which this plugin integrates with
-sed -i 's/<6\.0\.0-b1/<7.0.0-b1/' /var/www/html/plugins/LoginOIDC/plugin.json /var/www/html/plugins/RebelOIDC/plugin.json
+# LoginOIDC has no release for Matomo 6 yet: allow its Matomo 5 release, the tests only need its login flow (callback
+# action and ID token in the session), which this plugin integrates with
+sed -i 's/<6\.0\.0-b1/<7.0.0-b1/' /var/www/html/plugins/LoginOIDC/plugin.json
 INSTALL
 trap remove_plugins EXIT
 

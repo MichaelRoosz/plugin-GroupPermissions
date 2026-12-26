@@ -56,8 +56,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Matomo release builds (no official Docker image for Matomo 6 yet, see tests/e2e/docker/Dockerfile)
-        matomo: ['6.0.0-rc2']
+        # oldest stable version the plugin is developed against + latest 6.x
+        matomo: ['6.0.1', '6']
     env:
       MATOMO_VERSION: ${{ matrix.matomo }}
       CI: 'true'

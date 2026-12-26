@@ -1,7 +1,7 @@
 # Matomo GroupPermissions
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
-[![Matomo](https://img.shields.io/badge/Matomo-%E2%89%A55.0-blue)](https://matomo.org)
+[![Matomo](https://img.shields.io/badge/Matomo-%E2%89%A56.0-blue)](https://matomo.org)
 [![Issues](https://img.shields.io/github/issues/MichaelRoosz/plugin-GroupPermissions)](https://github.com/MichaelRoosz/plugin-GroupPermissions/issues)
 
 ## Description
