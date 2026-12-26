@@ -66,6 +66,21 @@ check "anonymous gets no access from groups" "" "$(api SitesManager.getSitesIdWi
 sql "DELETE FROM matomo_gpermissions_user WHERE login = 'anonymous'"
 su GroupPermissions.setGroupAccess --data-urlencode "name=$group" --data-urlencode "access=view" --data-urlencode "idSites=$id_site" >/dev/null
 
+# Matomo 5.14.4 / 6.0.1 and later: copying a dashboard drops layout entries that are not report widgets
+if mexec grep -q 'encodeLayout($this->dashboard->decodeLayout' /var/www/html/plugins/Dashboard/API.php; then
+    echo "==> Copying a dashboard with an entry that is not a report widget"
+    su Dashboard.createNewDashboardForUser --data-urlencode "login=$SUPERUSER_LOGIN" \
+        --data-urlencode "dashboardName=Source $run_id" >/dev/null
+    id_dashboard=$(sql "SELECT iddashboard FROM matomo_user_dashboard WHERE login = '$SUPERUSER_LOGIN' AND name = 'Source $run_id'")
+    layout='[[{"uniqueId":"a","parameters":{"module":"API","action":"index"}},{"uniqueId":"b","parameters":{"module":"VisitsSummary","action":"get"}}]]'
+    sql "UPDATE matomo_user_dashboard SET layout = '$layout' WHERE login = '$SUPERUSER_LOGIN' AND iddashboard = $id_dashboard"
+    su GroupPermissions.copyDashboardToGroup --data-urlencode "idDashboard=$id_dashboard" --data-urlencode "idGroup=$id_group" \
+        --data-urlencode "dashboardName=Copy $run_id" >/dev/null
+    copied=$(sql "SELECT layout FROM matomo_user_dashboard WHERE login = '$member' AND name = 'Copy $run_id'")
+    check "the copy keeps report widgets" "1" "$(grep -c '"module":"VisitsSummary"' <<<"$copied" || true)"
+    check "the copy has no API entries" "0" "$(grep -c '"module":"API"' <<<"$copied" || true)"
+fi
+
 echo "==> Preparing a website and users that are deleted while the plugin is deactivated"
 gone_site=$(su SitesManager.addSite --data-urlencode "siteName=Lifecycle gone $run_id" --data-urlencode "urls=https://gone-$run_id.example.org" \
     | sed -E 's/.*"value":([0-9]+).*/\1/')

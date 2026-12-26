@@ -362,6 +362,10 @@ class GroupPermissions extends Plugin {
      */
     public function rememberDispatchedModule($module): void {
         SegmentSharing::rememberDispatchedModule($module);
+
+        if (OidcGroupSync::isAvailable()) {
+            OidcGroupSync::rememberTokenBeforeCallback();
+        }
     }
 
     /**

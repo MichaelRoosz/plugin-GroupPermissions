@@ -906,6 +906,9 @@ class API extends \Piwik\Plugin\API {
         if ($layout === false) {
             throw new Exception('Dashboard not found');
         }
+        // like Dashboard.copyDashboardToUser: store the normalized layout. Since Matomo 5.14.4 / 6.0.1, decoding drops
+        // entries that are not report widgets
+        $layout = $dashboard->encodeLayout($dashboard->decodeLayout($layout));
 
         $dashboardModel = StaticContainer::get(DashboardModel::class);
         if (!($dashboardModel instanceof DashboardModel)) {

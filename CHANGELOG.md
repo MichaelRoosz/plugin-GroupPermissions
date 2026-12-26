@@ -20,6 +20,7 @@ Security:
   - Groups never grant access to the anonymous user, who can no longer be added to groups
   - A new user never inherits the group memberships of a deleted user with the same login, also if the user was deleted while the plugin was deactivated
   - Group access to deleted websites is ignored
+  - Access left behind by a deleted user never applies, like in current Matomo versions
 
 Fixes:
   - Group members with write or admin access can use their token_auth for tracking requests that need one (e.g. log imports), and the log importer finds websites they can access through a group
