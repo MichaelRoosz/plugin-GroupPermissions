@@ -20,12 +20,13 @@ use Piwik\Request;
  * logged in through the LoginOIDC or RebelOIDC plugin (see GroupSync).
  *
  * Neither plugin provides an event with the claims of the user. Both store the ID token they got from the token
- * endpoint in the session (`loginoidc_idtoken`) right before they start the Matomo session, which posts
- * `Login.authenticate.successful`. The token is only read while handling the callback request of these plugins,
- * and only if it has an expiry (`exp`, required by OpenID Connect) that has not passed and was not seen by an
- * earlier login in the session: every OIDC login marks its token as seen, also while the sync is disabled, so a
- * token left in the session by an earlier login (e.g. by a plugin version that keeps it when the provider returns
- * none) is never used for a different login.
+ * endpoint in the session (`loginoidc_idtoken`): LoginOIDC and RebelOIDC before 5.2 right before they start the Matomo
+ * session, which posts `Login.authenticate.successful`, RebelOIDC 5.2 and later right after it. In the latter case the
+ * sync runs at the end of the callback request (before the redirect is sent, so the next page already has the access).
+ *
+ * The token is only read while handling the callback request of these plugins, and only if the callback stored it: a
+ * token that was already in the session when the request started belongs to an earlier login (possibly of another user)
+ * and is never used. It must also have an expiry (`exp`, required by OpenID Connect) that has not passed.
  *
  * The signature of the token is not checked: the plugins received it directly from the token endpoint of the
  * provider over the back channel (authorization code flow), where TLS server validation authenticates the
@@ -37,11 +38,14 @@ class OidcGroupSync {
 
     private const SESSION_KEY_ID_TOKEN = 'loginoidc_idtoken';
 
-    /** Hash of the ID token of the last OIDC login in the session, see syncUserAfterLogin */
-    private const SESSION_KEY_SYNCED_TOKEN = 'grouppermissions_oidc_synced_token';
-
     /** Seconds of clock difference to the provider tolerated when checking the expiry of the ID token */
     private const EXPIRY_LEEWAY = 60;
+
+    /** @var string|null ID token in the session before the callback was handled, see rememberTokenBeforeCallback */
+    private static $tokenBeforeCallback = null;
+
+    /** @var bool */
+    private static $isCallbackStarted = false;
 
     /** @var SystemSettings */
     private $settings;
@@ -83,82 +87,42 @@ class OidcGroupSync {
     }
 
     /**
+     * Before the login plugin handles the callback request: remembers the ID token an earlier login left in the session
+     */
+    public static function rememberTokenBeforeCallback(): void {
+        if (self::$isCallbackStarted || !self::isCallbackRequest()) {
+            return;
+        }
+
+        self::$isCallbackStarted = true;
+        self::$tokenBeforeCallback = self::getSessionToken();
+    }
+
+    /**
      * Synchronizes the groups of a user logging in through an OIDC plugin, if enabled. Errors are logged and
      * never break the login; memberships are not changed when the token has no groups claim.
      */
     public function syncUserAfterLogin(string $login): void {
-        if (!self::isCallbackRequest() || $login === '' || $login === 'anonymous') {
+        if (!self::$isCallbackStarted || !self::isCallbackRequest() || $login === '' || $login === 'anonymous') {
             return;
         }
 
-        try {
-            $idToken = $_SESSION[self::SESSION_KEY_ID_TOKEN] ?? null;
-            $idToken = is_string($idToken) && $idToken !== '' ? $idToken : null;
+        $idToken = self::getNewToken();
+        if ($idToken !== null) {
+            $this->syncUserWithToken($login, $idToken);
 
-            // a token is used for one login only, also when the sync is disabled at the time of that login: it
-            // must never be applied to a later login (possibly of another user) in the same session
-            $isNewToken = $idToken !== null && self::markTokenSeen($idToken);
-
-            if (!$this->isEnabled()) {
-                return;
-            }
-
-            if ($idToken === null) {
-                $this->getLogger()->info(
-                    'GroupPermissions: the OpenID Connect provider returned no ID token for {login}, groups are not synchronized',
-                    ['login' => $login]
-                );
-
-                return;
-            }
-
-            $claims = self::decodeJwtPayload($idToken);
-            if ($claims === null) {
-                $this->getLogger()->warning(
-                    'GroupPermissions: could not decode the ID token of {login}, groups are not synchronized',
-                    ['login' => $login]
-                );
-
-                return;
-            }
-
-            // tokens without expiry are never used
-            if (!$isNewToken || self::isExpired($claims, time())) {
-                $this->getLogger()->info(
-                    'GroupPermissions: the ID token in the session was already used, has expired or has no expiry, groups of {login} are not synchronized',
-                    ['login' => $login]
-                );
-
-                return;
-            }
-
-            $claim = $this->settings->getOidcGroupsClaim();
-            $externalGroups = self::getGroupsFromClaims($claims, $claim);
-            if ($externalGroups === null) {
-                $this->getLogger()->info(
-                    'GroupPermissions: the ID token of {login} has no claim "{claim}", groups are not synchronized',
-                    ['login' => $login, 'claim' => $claim]
-                );
-
-                return;
-            }
-
-            $result = $this->groupSync->syncUser($login, $externalGroups);
-            $this->getLogger()->debug(
-                'GroupPermissions: synchronized OpenID Connect groups of {login}: added to {added}, removed from {removed}',
-                ['login' => $login, 'added' => implode(',', $result['added']), 'removed' => implode(',', $result['removed'])]
-            );
-        } catch (\Throwable $e) {
-            $this->getLogger()->warning(
-                'GroupPermissions: could not synchronize the OpenID Connect groups of {login}: {message}',
-                ['login' => $login, 'message' => $e->getMessage()]
-            );
+            return;
         }
+
+        // RebelOIDC 5.2 and later stores the token after this event, then redirects and exits
+        register_shutdown_function(function () use ($login): void {
+            $this->syncUserWithToken($login, self::getNewToken());
+        });
     }
 
     /**
      * Whether the `exp` claim (required by OpenID Connect) of an ID token lies in the past. Tokens without a numeric
-     * `exp` count as expired: otherwise only the "used once" check would keep a stale token from being applied.
+     * `exp` count as expired: OpenID Connect requires it.
      *
      * @param array<mixed> $claims
      */
@@ -233,19 +197,78 @@ class OidcGroupSync {
         return $groups;
     }
 
-    /**
-     * Records the token as the one of the current login in the session
-     *
-     * @return bool false if an earlier login in the session already had this token
-     */
-    private static function markTokenSeen(string $idToken): bool {
-        $tokenHash = hash('sha256', $idToken);
-        if (($_SESSION[self::SESSION_KEY_SYNCED_TOKEN] ?? null) === $tokenHash) {
-            return false;
-        }
-        $_SESSION[self::SESSION_KEY_SYNCED_TOKEN] = $tokenHash;
+    private function syncUserWithToken(string $login, ?string $idToken): void {
+        try {
+            if (!$this->isEnabled()) {
+                return;
+            }
 
-        return true;
+            if ($idToken === null) {
+                $this->getLogger()->info(
+                    'GroupPermissions: the OpenID Connect provider returned no ID token for {login}, groups are not synchronized',
+                    ['login' => $login]
+                );
+
+                return;
+            }
+
+            $claims = self::decodeJwtPayload($idToken);
+            if ($claims === null) {
+                $this->getLogger()->warning(
+                    'GroupPermissions: could not decode the ID token of {login}, groups are not synchronized',
+                    ['login' => $login]
+                );
+
+                return;
+            }
+
+            // tokens without expiry are never used
+            if (self::isExpired($claims, time())) {
+                $this->getLogger()->info(
+                    'GroupPermissions: the ID token has expired or has no expiry, groups of {login} are not synchronized',
+                    ['login' => $login]
+                );
+
+                return;
+            }
+
+            $claim = $this->settings->getOidcGroupsClaim();
+            $externalGroups = self::getGroupsFromClaims($claims, $claim);
+            if ($externalGroups === null) {
+                $this->getLogger()->info(
+                    'GroupPermissions: the ID token of {login} has no claim "{claim}", groups are not synchronized',
+                    ['login' => $login, 'claim' => $claim]
+                );
+
+                return;
+            }
+
+            $result = $this->groupSync->syncUser($login, $externalGroups);
+            $this->getLogger()->debug(
+                'GroupPermissions: synchronized OpenID Connect groups of {login}: added to {added}, removed from {removed}',
+                ['login' => $login, 'added' => implode(',', $result['added']), 'removed' => implode(',', $result['removed'])]
+            );
+        } catch (\Throwable $e) {
+            $this->getLogger()->warning(
+                'GroupPermissions: could not synchronize the OpenID Connect groups of {login}: {message}',
+                ['login' => $login, 'message' => $e->getMessage()]
+            );
+        }
+    }
+
+    /**
+     * @return string|null the ID token the login plugin stored in the session during this callback request
+     */
+    private static function getNewToken(): ?string {
+        $idToken = self::getSessionToken();
+
+        return $idToken !== self::$tokenBeforeCallback ? $idToken : null;
+    }
+
+    private static function getSessionToken(): ?string {
+        $idToken = $_SESSION[self::SESSION_KEY_ID_TOKEN] ?? null;
+
+        return is_string($idToken) && $idToken !== '' ? $idToken : null;
     }
 
     private function getLogger(): LoggerInterface {

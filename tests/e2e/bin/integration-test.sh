@@ -12,11 +12,11 @@ cd "$(dirname "$0")/.."
 
 # pinned releases of the login plugins
 LOGINLDAP_REPO=matomo-org/plugin-LoginLdap
-LOGINLDAP_TAG=${LOGINLDAP_TAG:-6.0.6}
+LOGINLDAP_TAG=${LOGINLDAP_TAG:-6.0.11}
 LOGINOIDC_REPO=dominik-th/matomo-plugin-LoginOIDC
 LOGINOIDC_TAG=${LOGINOIDC_TAG:-5.0.0}
 REBELOIDC_REPO=Digitalist-Open-Cloud/Matomo-Plugin-RebelOIDC
-REBELOIDC_TAG=${REBELOIDC_TAG:-5.1.6}
+REBELOIDC_TAG=${REBELOIDC_TAG:-6.0.2}
 LOGINSAML_DIR=${LOGINSAML_DIR:-../../tmp/5.5.11/LoginSaml}
 saml=0
 if [ -f "$LOGINSAML_DIR/plugin.json" ]; then
@@ -45,6 +45,7 @@ remove_plugins() {
         /var/www/html/plugins/RebelOIDC /var/www/html/plugins/LoginSaml
     mexec ./console config:delete --section=LoginLdap >/dev/null 2>&1 || true
     mexec ./console config:delete --section=LoginSaml >/dev/null 2>&1 || true
+    mexec ./console config:delete --section=RebelOIDC >/dev/null 2>&1 || true
     mexec ./console cache:clear >/dev/null
 }
 
@@ -155,6 +156,9 @@ plugin_setting LoginOIDC userinfoUrl http://oidc:8080/default/userinfo
 plugin_setting LoginOIDC userinfoId sub
 plugin_setting RebelOIDC userInfoUrl http://oidc:8080/default/userinfo
 plugin_setting RebelOIDC userInfoId sub
+# RebelOIDC 5.2 and later: the mock provider has no HTTPS and sends no email_verified claim
+plugin_setting RebelOIDC trustUnverifiedEmail 1
+mexec ./console config:set --section=RebelOIDC --key=allow_http --value=1
 
 if [ "$saml" = 1 ]; then
     mexec ./console plugin:activate LoginSaml >/dev/null
